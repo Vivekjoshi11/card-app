@@ -10,6 +10,7 @@ interface CardSlot {
   id: number;
   image: string | null;
   element: TextElement | null;
+  columnKey: string;
   fileName: string;
   ref: React.RefObject<CardEditorHandle | null>;
 }
@@ -19,6 +20,7 @@ const makeSlot = (): CardSlot => ({
   id: ++slotCounter,
   image: null,
   element: null,
+  columnKey: "",
   fileName: "card",
   ref: { current: null },
 });
@@ -42,13 +44,6 @@ export default function BatchProcessor() {
   const updateSlot = (id: number, patch: Partial<Omit<CardSlot, "id" | "ref">>) => {
     setSlots((prev) =>
       prev.map((s) => {
-        if ("element" in patch && patch.element !== null) {
-          // placing a text box — clear it from all other slots
-          if (s.id !== id) {
-            elementRefs.current.set(s.id, null);
-            return { ...s, element: null };
-          }
-        }
         if (s.id !== id) return s;
         if ("element" in patch) elementRefs.current.set(id, patch.element ?? null);
         return { ...s, ...patch };
@@ -75,6 +70,10 @@ export default function BatchProcessor() {
       setRows(json);
       setColumns(keys);
       setNameKey(candidate);
+      setSlots((prev) => prev.map((slot) => ({
+        ...slot,
+        columnKey: keys.includes(slot.columnKey) ? slot.columnKey : candidate,
+      })));
       setFileNameKey("");
       setExcelName(file.name);
       setMessage(`Loaded ${json.length} rows from "${file.name}".`);
@@ -88,11 +87,11 @@ export default function BatchProcessor() {
   const sanitize = (v: string) => v.replace(/[\\/:*?"<>|]/g, "").trim() || "card";
 
   // Render a slot to dataUrl — if no text element, just render the plain image
-  const renderSlot = (slot: CardSlot, name: string): string | null => {
+  const renderSlot = (slot: CardSlot, row: Row): string | null => {
     if (!slot.ref.current) return null;
     const el = elementRefs.current.get(slot.id) ?? slot.element;
-    // slot has a text element → render with name; otherwise render image as-is
-    const override = el ? { ...el, text: name } : undefined;
+    const value = String(row[slot.columnKey || nameKey] ?? "").trim();
+    const override = el ? { ...el, text: value } : undefined;
     return slot.ref.current.exportCard(override);
   };
 
@@ -100,7 +99,7 @@ export default function BatchProcessor() {
     if (!rows) { setMessage("Upload an Excel file first."); return; }
     const activeSlots = slots.filter((s) => s.image);
     if (!activeSlots.length) { setMessage("Upload at least one card image."); return; }
-    const hasTextSlot = activeSlots.some((s) => s.element || elementRefs.current.get(s.id));
+    const hasTextSlot = activeSlots.some((s) => (s.element || elementRefs.current.get(s.id)) && (s.columnKey || nameKey));
     if (!hasTextSlot) { setMessage("Click on at least one card image to place the text box."); return; }
 
     setProcessing(true);
@@ -123,7 +122,7 @@ export default function BatchProcessor() {
         let pdf: InstanceType<typeof jsPDF> | null = null;
 
         for (const slot of activeSlots) {
-          const dataUrl = renderSlot(slot, name);
+          const dataUrl = renderSlot(slot, row);
           if (!dataUrl) continue;
 
           const img = new Image();
@@ -153,7 +152,8 @@ export default function BatchProcessor() {
           const slot = activeSlots[i];
           const suffix = activeSlots.length > 1 ? `_${i + 1}` : "";
           const el = elementRefs.current.get(slot.id) ?? slot.element;
-          const override = el ? { ...el, text: name } : undefined;
+          const value = String(row[slot.columnKey || nameKey] ?? "").trim();
+          const override = el ? { ...el, text: value } : undefined;
           await slot.ref.current?.saveCard(`${saveAs}${suffix}.png`, override);
         }
         count++;
@@ -205,6 +205,18 @@ export default function BatchProcessor() {
             fileName={slot.fileName}
             onFileNameChange={(v) => updateSlot(slot.id, { fileName: v })}
           />
+          {columns.length > 0 && (slot.element || elementRefs.current.get(slot.id)) && (
+            <label className="mt-3 flex flex-wrap items-center gap-2 text-sm text-zinc-600 dark:text-zinc-400">
+              Print this column on Page {idx + 1}:
+              <select
+                value={slot.columnKey || nameKey}
+                onChange={(e) => updateSlot(slot.id, { columnKey: e.target.value })}
+                className="rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm dark:border-zinc-600 dark:bg-zinc-800"
+              >
+                {columns.map((column) => <option key={column} value={column}>{column}</option>)}
+              </select>
+            </label>
+          )}
         </div>
       ))}
 
@@ -232,8 +244,15 @@ export default function BatchProcessor() {
         {excelName && <p className="mt-2 text-xs text-zinc-500">Selected: {excelName}</p>}
         {columns.length > 0 && (
           <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
-            <label className="text-zinc-600 dark:text-zinc-400">Name column (on card):</label>
-            <select value={nameKey} onChange={(e) => setNameKey(e.target.value)}
+            <label className="text-zinc-600 dark:text-zinc-400">Default print column:</label>
+            <select value={nameKey} onChange={(e) => {
+              const nextKey = e.target.value;
+              setSlots((prev) => prev.map((slot) => ({
+                ...slot,
+                columnKey: !slot.columnKey || slot.columnKey === nameKey ? nextKey : slot.columnKey,
+              })));
+              setNameKey(nextKey);
+            }}
               className="rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm dark:border-zinc-600 dark:bg-zinc-800">
               {columns.map((c) => <option key={c} value={c}>{c}</option>)}
             </select>
