@@ -57,6 +57,24 @@ export default function SingleCardEditor() {
     }
   };
 
+  const handleShare = async () => {
+    if (!activeSlots.length) return;
+    const slot = activeSlots.find((s) => s.element || elementRefs.current.get(s.id)) ?? activeSlots[0];
+    const dataUrl = slot.ref.current?.exportCard();
+    if (!dataUrl) return;
+    const blob = await (await fetch(dataUrl)).blob();
+    const file = new File([blob], `${fileName.trim() || "card"}.png`, { type: "image/png" });
+    if (navigator.canShare?.({ files: [file] })) {
+      await navigator.share({ files: [file], title: fileName.trim() || "card" });
+    } else {
+      // fallback — just download
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a"); a.href = url; a.download = file.name;
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    }
+  };
+
   const handleExportPdf = async () => {
     if (!activeSlots.length) return;
     const { jsPDF } = await import("jspdf");
@@ -132,6 +150,12 @@ export default function SingleCardEditor() {
             className="rounded-lg bg-zinc-900 px-4 py-1.5 text-sm font-medium text-white hover:bg-zinc-700 dark:bg-white dark:text-zinc-900"
           >
             Export PDF
+          </button>
+          <button
+            onClick={handleShare}
+            className="rounded-lg border border-zinc-300 px-4 py-1.5 text-sm font-medium hover:bg-zinc-100 dark:border-zinc-600 dark:hover:bg-zinc-800"
+          >
+            Share
           </button>
         </div>
       )}
